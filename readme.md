@@ -1,119 +1,137 @@
-=== Djebel Redirect ===
-Contributors: Svetoslav Marinov (Slavi)
-Tags: redirect, seo, url, 301, 302
-Requires PHP: 7.4
-Stable tag: 1.0.0
-License: GPL2
+# Djebel Redirect
 
-URL redirect management plugin for Djebel framework. Supports simple and regex-based 301/302 redirects.
+URL redirect management for the Djebel framework, with exact, partial, and regular-expression matching for permanent and temporary redirects.
 
-== Description ==
+- Requires PHP 7.4 or later
+- Stable version: 1.0.0
+- License: GPL2
 
-Djebel Redirect allows you to manage URL redirects directly from your app.ini configuration file.
-It supports multiple match types, ordered from fastest to slowest for optimal performance.
+## Configuration
 
-== Match Types ==
+Add redirects to `app.ini` using one of these forms:
 
-The plugin checks match types in this order (fastest first):
+```ini
+djebel-redirect.{match_type}[{pattern}] = "{target}"
+djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}"
+djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}&active={0|1}"
+```
 
-1. url_match - Exact path match (hash lookup - fastest)
-2. url_starts_with - Path starts with pattern
-3. url_ends_with - Path ends with pattern
-4. url_contains - Path contains pattern
-5. url_regex - Regex pattern match (slowest)
+The default status code is `301`. Set `code=302` for a temporary redirect. Set `active=0` to disable a rule without removing it.
 
-== Configuration Format ==
+Relative targets are resolved beneath the site's web path. Targets beginning with `http` are used as absolute URLs.
 
-Add redirects to your app.ini file using this format:
+## Match order
 
-    djebel-redirect.{match_type}[{pattern}] = "{target}"
-    djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}"
-    djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}&active={0|1}"
+The plugin checks rule groups in this order and stops after the first match:
 
-Default redirect code is 301 (permanent). Use |code=302 for temporary redirects.
-Use |active=0 to temporarily disable a redirect without removing it.
+1. `url_match` — exact path lookup
+2. `url_starts_with` — path begins with the pattern
+3. `url_ends_with` — path ends with the pattern
+4. `url_contains` — pattern occurs anywhere in the path
+5. `url_regex` — regular-expression match
 
-== Examples ==
+Rules within the same non-exact group are checked in their configuration order.
 
-; Exact URL match (301 by default)
+## Examples
+
+### Exact paths
+
+```ini
+; /old-page -> /new-page with the default 301 status
 djebel-redirect.url_match[/old-page] = "/new-page"
 
-; Exact match with 302 temporary redirect
+; /promo -> /sale with a temporary 302 status
 djebel-redirect.url_match[/promo] = "/sale|code=302"
+```
 
-; Redirect paths starting with pattern
+### Simple path replacement
+
+The starts-with, ends-with, and contains match types replace the matching text while preserving the rest of the path.
+
+```ini
+; /docs/v1/install -> /docs/latest/install
 djebel-redirect.url_starts_with[/docs/v1/] = "/docs/latest/"
 
-; Redirect paths ending with pattern
+; /about.htm -> /about.html
 djebel-redirect.url_ends_with[.htm] = ".html"
 
-; Redirect paths containing pattern
+; /products/old-section/widget -> /products/new-section/widget
 djebel-redirect.url_contains[/old-section/] = "/new-section/"
+```
 
-; Regex pattern with capture groups
-djebel-redirect.url_regex[#^/blog/(\d+)#] = "/posts/$1"
+### Regular expressions
 
-; Regex with non-greedy match
-djebel-redirect.url_regex[#^/api/(.*?)/list#] = "/v2/api/$1/items"
+Use a valid PHP regular expression as the pattern. `#` is a convenient delimiter because paths commonly contain `/`.
 
-; Regex with file extension match
-djebel-redirect.url_regex[#^/files/.*\.pdf$#] = "/downloads/$0"
+```ini
+; /blog/42 -> /posts/42
+djebel-redirect.url_regex[#^/blog/(\d+)$#] = "/posts/$1"
 
-; Complex regex with quantifiers
+; /api/users/list -> /v2/api/users/items
+djebel-redirect.url_regex[#^/api/(.*?)/list$#] = "/v2/api/$1/items"
+
+; /files/report.pdf -> /downloads/report.pdf
+djebel-redirect.url_regex[#^/files/(.*\.pdf)$#] = "/downloads/$1"
+
+; /archive/2025/07/ -> /blog/2025-07
 djebel-redirect.url_regex[#^/archive/(\d{4})/(\d{2})/?$#] = "/blog/$1-$2|code=301"
+```
 
-; Temporarily disabled redirect
+Numbered capture groups are expanded as `$1`, `$2`, and so on. The current implementation does not expand `$0`; add an explicit capture group when the target needs the complete matched value.
+
+### Disabled rule
+
+```ini
+; No redirect occurs while active=0
 djebel-redirect.url_match[/maintenance] = "/home|active=0"
+```
 
-== Regex Notes ==
+## Hooks
 
-- Use # as the regex delimiter (not /)
-- Capture groups are referenced as $1, $2, etc.
-- $0 refers to the full match
-- Supported special chars: . * ? + ^ $ ( ) { } / \
+### `app.plugins.redirect.before_redirect`
 
-== Hooks ==
+This filter can modify or cancel a redirect before it is sent:
 
-The plugin provides hooks for logging and customization:
+```php
+Dj_App_Hooks::addFilter('app.plugins.redirect.before_redirect', [ $obj, 'onBeforeRedirect', ]);
 
-**Filter: app.plugins.redirect.before_redirect**
-Modify or cancel redirect before execution.
+public function onBeforeRedirect($ctx)
+{
+    // $ctx contains: from, to, code, target
+    $ctx['to'] = '/different-page';
 
-    Dj_App_Hooks::addFilter('app.plugins.redirect.before_redirect', [ $obj, 'onBeforeRedirect', ]);
+    // Set this only when the redirect should be cancelled.
+    // $ctx['cancel'] = true;
 
-    public function onBeforeRedirect($ctx) {
-        // $ctx contains: from, to, code, target
+    return $ctx;
+}
+```
 
-        // Modify redirect URL
-        $ctx['to'] = '/different-page';
+### `app.plugins.redirect.do_redirect`
 
-        // Or cancel redirect
-        $ctx['cancel'] = true;
+This action runs immediately before the redirect and can be used for logging:
 
-        return $ctx;
-    }
+```php
+Dj_App_Hooks::addAction('app.plugins.redirect.do_redirect', [ $obj, 'logRedirect', ]);
 
-**Action: app.plugins.redirect.do_redirect**
-Execute code before redirect (e.g., logging).
+public function logRedirect($ctx)
+{
+    // $ctx contains: from, to, code, target
+}
+```
 
-    Dj_App_Hooks::addAction('app.plugins.redirect.do_redirect', [ $obj, 'logRedirect', ]);
+## Performance
 
-    public function logRedirect($ctx) {
-        // $ctx contains: from, to, code, target
-        // Log the redirect...
-    }
+- Prefer `url_match` for exact paths.
+- Prefer starts-with or ends-with rules over contains rules where possible.
+- Use `url_regex` only when pattern matching is required.
+- Keep regular expressions anchored and specific when the whole path must match.
 
-== Performance Tips ==
+## Changelog
 
-1. Use url_match for exact paths - it's a hash lookup (O(1))
-2. Use url_starts_with/url_ends_with before url_contains
-3. Use url_regex only when pattern matching is required
-4. Keep regex patterns simple for better performance
+### 1.0.0
 
-== Changelog ==
-
-= 1.0.0 =
-* Initial release
-* Support for url_match, url_starts_with, url_ends_with, url_contains, url_regex
-* Configurable redirect codes (301/302)
-* Regex capture group support
+- Initial release
+- Exact, starts-with, ends-with, contains, and regex matching
+- Configurable redirect status codes
+- Regex capture-group replacement

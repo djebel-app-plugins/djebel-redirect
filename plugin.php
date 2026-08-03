@@ -24,24 +24,7 @@ Dj_App_Hooks::addAction('app.core.init', [ $obj, 'maybeRedirect', ]);
 /**
  * URL Redirect plugin for Djebel framework
  * Handles 301/302 redirects based on app.ini configuration
- *
- * Match types (checked in order - fastest first):
- * - url_match: exact path match (hash lookup - fastest)
- * - url_starts_with: path starts with pattern
- * - url_ends_with: path ends with pattern
- * - url_contains: path contains pattern
- * - url_regex: regex pattern match (slowest)
- *
- * app.ini format (target URL first, optional params after |):
- * djebel-redirect.url_match[/old-page] = "/new-page"
- * djebel-redirect.url_match[/legacy] = "/modern|code=302"
- * djebel-redirect.url_starts_with[/docs/v1/] = "/docs/latest/"
- * djebel-redirect.url_ends_with[.htm] = ".html"
- * djebel-redirect.url_contains[/old-section/] = "/new-section/"
- * djebel-redirect.url_regex[#^/blog/(\d+)#] = "/posts/$1|code=301"
- *
- * Note: Complex regex patterns may be simplified by INI parser.
- * Use simple patterns or escape special chars if needed.
+ * See readme.md for configuration and tested examples.
  */
 class Djebel_Plugin_Redirect
 {
