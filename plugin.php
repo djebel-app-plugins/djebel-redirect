@@ -3,10 +3,10 @@
 plugin_name: Djebel Redirect
 plugin_uri: https://djebel.com/plugins/djebel-redirect
 description: URL redirect management - supports simple and regex 301/302 redirects
-version: 1.0.0
+version: 1.1.0
 load_priority: 10
 tags: redirect, seo, url
-stable_version: 1.0.0
+stable_version: 1.1.0
 min_php_ver: 7.4
 min_dj_app_ver: 1.0.0
 tested_with_dj_app_ver: 1.0.0
@@ -23,7 +23,7 @@ Dj_App_Hooks::addAction('app.core.init', [ $obj, 'maybeRedirect', ]);
 
 /**
  * URL Redirect plugin for Djebel framework
- * Handles 301/302 redirects based on app.ini configuration
+ * Redirects a page by the rules in the site's configuration
  * See readme.md for configuration and tested examples.
  */
 class Djebel_Plugin_Redirect
@@ -60,6 +60,9 @@ class Djebel_Plugin_Redirect
 
         $req_obj = Dj_App_Request::getInstance();
         $rel_path = $req_obj->getRelWebPath();
+
+        // At a domain's root the page comes with no slash in front, and rules are written with one
+        $rel_path = Dj_App_Util::addSlash($rel_path, Dj_App_Util::FLAG_LEADING);
         $rel_path_trimmed = Dj_App_String_Util::trim($rel_path, '/');
 
         // Match context for rules
@@ -136,24 +139,16 @@ class Djebel_Plugin_Redirect
         $path = empty($ctx['path']) ? '' : $ctx['path'];
         $path_trimmed = empty($ctx['path_trimmed']) ? '' : $ctx['path_trimmed'];
 
-        if (isset($rules[$path])) {
-            $target = $rules[$path];
+        $rule_keys = [ $path, $path_trimmed, '/' . $path_trimmed, ];
 
-            return empty($target) ? $path : $target;
-        }
+        foreach ($rule_keys as $rule_key) {
+            if (!isset($rules[$rule_key])) {
+                continue;
+            }
 
-        if (isset($rules[$path_trimmed])) {
-            $target = $rules[$path_trimmed];
+            $target = empty($rules[$rule_key]) ? $path : $rules[$rule_key];
 
-            return empty($target) ? $path : $target;
-        }
-
-        $with_slash = '/' . $path_trimmed;
-
-        if (isset($rules[$with_slash])) {
-            $target = $rules[$with_slash];
-
-            return empty($target) ? $path : $target;
+            return $target;
         }
 
         return false;
@@ -432,6 +427,7 @@ class Djebel_Plugin_Redirect
             $target = [
                 'to' => $target,
                 'code' => 301,
+                'qsa' => 1,
             ];
         }
 
@@ -446,11 +442,13 @@ class Djebel_Plugin_Redirect
         }
 
         $code = empty($target['code']) ? 301 : (int) $target['code'];
-        $redirect_url = $this->buildRedirectUrl($to);
+        $redirect_url = $this->buildRedirectUrl($target);
 
         // Build context for hooks
+        $from = $req_obj->getRelWebPath();
+
         $hook_ctx = [
-            'from' => $req_obj->getRelWebPath(),
+            'from' => $from,
             'to' => $redirect_url,
             'code' => $code,
             'target' => $target,
@@ -476,26 +474,34 @@ class Djebel_Plugin_Redirect
     }
 
     /**
-     * Build full redirect URL
-     * @param string $target
+     * Build full redirect URL. With qsa the visitor's query string is added to the target's own.
+     * Fields a form posted are never added, since an address ends up in logs and browser history.
+     * @param array $target to, qsa
      * @return string
      */
     private function buildRedirectUrl($target)
     {
-        if (strpos($target, 'http') === 0) {
-            return $target;
+        $redirect_url = empty($target['to']) ? '' : $target['to'];
+
+        if (strpos($redirect_url, 'http') !== 0) {
+            $req_obj = Dj_App_Request::getInstance();
+            $redirect_url = $req_obj->url($redirect_url);
         }
 
-        $req_obj = Dj_App_Request::getInstance();
-        $web_path = $req_obj->getWebPath();
-        $target = ltrim($target, '/');
-        $redirect_url = $web_path . '/' . $target;
+        if (empty($target['qsa']) || empty($_SERVER['QUERY_STRING'])) {
+            return $redirect_url;
+        }
+
+        // Drops what an address can't hold, a line break that would start a new header included
+        $query_str = filter_var($_SERVER['QUERY_STRING'], FILTER_SANITIZE_URL);
+        $sep = strpos($redirect_url, '?') === false ? '?' : '&';
+        $redirect_url .= $sep . $query_str;
 
         return $redirect_url;
     }
 
     /**
-     * Get redirects from app.ini (cached)
+     * Get the site's redirect rules, read once
      * @return array
      */
     public function getRedirects()
@@ -509,10 +515,12 @@ class Djebel_Plugin_Redirect
         $options_obj = Dj_App_Options::getInstance();
         $redirects = [];
 
-        // Load each match type from app.ini
         foreach ($this->match_types as $match_type) {
-            $config_key = $this->plugin_id . '.' . $match_type;
-            $rules = $options_obj->get($config_key);
+            $rules_key = $this->plugin_id . '.' . $match_type;
+
+            // The [plugins] section first, then rules written outside any section
+            $config_keys = [ 'plugins.' . $rules_key, $rules_key, ];
+            $rules = $options_obj->get($config_keys);
 
             if (empty($rules)) {
                 continue;
@@ -531,8 +539,8 @@ class Djebel_Plugin_Redirect
     }
 
     /**
-     * Parse rules from app.ini format
-     * Format: "/target" or "/target|code=302"
+     * Parse the rules of one match type
+     * Format: "/target" or "/target|code=302&qsa=0"
      * @param mixed $rules
      * @param string $match_type
      * @return array
@@ -567,11 +575,13 @@ class Djebel_Plugin_Redirect
             parse_str($params_str, $params);
             $code = empty($params['code']) ? 301 : (int) $params['code'];
             $active = isset($params['active']) ? (int) $params['active'] : 1;
+            $qsa = isset($params['qsa']) ? (int) $params['qsa'] : 1;
 
             $parsed[$pattern] = [
                 'to' => $to,
                 'code' => $code,
                 'active' => $active,
+                'qsa' => $qsa,
             ];
         }
 

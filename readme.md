@@ -3,20 +3,28 @@
 URL redirect management for the Djebel framework, with exact, partial, and regular-expression matching for permanent and temporary redirects.
 
 - Requires PHP 7.4 or later
-- Stable version: 1.0.0
+- Stable version: 1.1.0
 - License: GPL2
 
 ## Configuration
 
-Add redirects to `app.ini` using one of these forms:
+Add redirects to the `[plugins]` section of `app.ini` using one of these forms:
 
 ```ini
+[plugins]
 djebel-redirect.{match_type}[{pattern}] = "{target}"
 djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}"
 djebel-redirect.{match_type}[{pattern}] = "{target}|code={status_code}&active={0|1}"
+djebel-redirect.{match_type}[{pattern}] = "{target}|qsa=0"
 ```
 
 The default status code is `301`. Set `code=302` for a temporary redirect. Set `active=0` to disable a rule without removing it.
+
+The visitor's query string goes along to the target: `/promo?id=5` is sent to `/sale?id=5`. A target with a query of its own keeps it, and the visitor's is added after it. Fields posted by a form are never sent along. Set `qsa=0` to drop the query, for example when the target is another site that should not see it.
+
+A target can't hold a `#fragment`, since `#` starts a comment in `app.ini`.
+
+Rules written above the first section of the file still work; a match type that has rules in `[plugins]` uses only those.
 
 Relative targets are resolved beneath the site's web path. Targets beginning with `http` are used as absolute URLs.
 
@@ -42,6 +50,9 @@ djebel-redirect.url_match[/old-page] = "/new-page"
 
 ; /promo -> /sale with a temporary 302 status
 djebel-redirect.url_match[/promo] = "/sale|code=302"
+
+; /go/offer?id=5 -> https://example.com/offers with no query
+djebel-redirect.url_match[/go/offer] = "https://example.com/offers|code=302&qsa=0"
 ```
 
 ### Simple path replacement
@@ -128,6 +139,12 @@ public function logRedirect($ctx)
 - Keep regular expressions anchored and specific when the whole path must match.
 
 ## Changelog
+
+### 1.1.0
+
+- The visitor's query string goes along to the target; `qsa=0` drops it as before
+- Rules in the `[plugins]` section are read
+- An app at a domain's root redirects within the site, and its starts-with and regex rules match
 
 ### 1.0.0
 
